@@ -1018,6 +1018,88 @@ int lt8722_get_en_pin(struct lt8722_dev *dev, uint8_t *value)
 }
 
 /**
+ * @brief Run the datasheet start-up sequence on an initialized LT8722: clear the
+ * faults, EN pin and ENABLE_REQ on, ramp the output voltage control DAC from
+ * 0xFF000000 to 0, then SWEN pin and SWEN_REQ on. lt8722_init calls it when
+ * start_up_sequence is set; call it directly to start the part later, e.g. once
+ * VIN is up. The desired output voltage is set afterwards (step 7).
+ * @param dev - LT8722 device descriptor
+ * @return 0 in case of succes, negative error code otherwise
+*/
+int lt8722_start_up_sequence(struct lt8722_dev *dev)
+{
+	int ret;
+	uint32_t i;
+	int32_t dac;
+	int64_t voltage;
+	int64_t start_voltage;
+	int64_t end_voltage;
+
+	if (!dev)
+		return -EINVAL;
+
+	/*
+	 * Start-up sequence
+	 * 1. Apply proper VIN and VDDIO voltages
+	 *
+	 * 2. Enable VCC LDO and other LT8722 circuitry
+	 */
+	ret = lt8722_clear_faults(dev);
+	if (ret)
+		return ret;
+
+	ret = lt8722_set_en_pin(dev, NO_OS_GPIO_HIGH);
+	if (ret)
+		return ret;
+
+	ret = lt8722_set_enable_req(dev, LT8722_ENABLE_REQ_ENABLED);
+	if (ret)
+		return ret;
+
+	// 3. Configure output voltage control DAC to 0xFF000000
+	ret = lt8722_set_dac(dev, 0xFF000000);
+	if (ret)
+		return ret;
+
+	// 4. Write all SPIS_STATUS registers to 0
+	ret = lt8722_reg_write(dev, LT8722_SPIS_STATUS, 0);
+	if (ret)
+		return ret;
+
+	no_os_mdelay(1);
+
+	// 5. Ramp the output voltage control DAC from 0xFF000000 to 0x00000000
+	start_voltage = lt8722_dac_to_voltage(0xFF000000);
+	end_voltage = lt8722_dac_to_voltage(0x00000000);
+
+	for (i = 0;  i < 5; i++) {
+		voltage = (start_voltage + (end_voltage - start_voltage) * i / 4);
+		dac = lt8722_voltage_to_dac(voltage);
+
+		ret = lt8722_set_dac(dev, dac);
+		if (ret)
+			return ret;
+
+		no_os_mdelay(1);
+	}
+
+	// 6. Enable the PWM switching behavior
+	ret = lt8722_set_swen_pin(dev, NO_OS_GPIO_HIGH);
+	if (ret)
+		return ret;
+
+	ret = lt8722_set_swen_req(dev, LT8722_SWEN_REQ_ENABLED);
+	if (ret)
+		return ret;
+
+	no_os_udelay(160);
+
+	// 7. Set the desired output voltage
+
+	return 0;
+}
+
+/**
  * @brief Initialize the LT8722 device.
  * @param device - LT8722 device descriptor
  * @param init_param - Initialization parameter containing information about the
@@ -1029,11 +1111,6 @@ int lt8722_init(struct lt8722_dev **device,
 {
 	struct lt8722_dev *dev;
 	int ret;
-	uint32_t i;
-	int32_t dac;
-	int64_t voltage;
-	int64_t start_voltage;
-	int64_t end_voltage;
 
 	if (!device || !init_param)
 		return -EINVAL;
@@ -1070,63 +1147,9 @@ int lt8722_init(struct lt8722_dev **device,
 		goto free_desc;
 
 	if (init_param->start_up_sequence) {
-		/*
-		 * Start-up sequence
-		 * 1. Apply proper VIN and VDDIO voltages
-		 *
-		 * 2. Enable VCC LDO and other LT8722 circuitry
-		 */
-		ret = lt8722_clear_faults(dev);
+		ret = lt8722_start_up_sequence(dev);
 		if (ret)
 			goto free_desc;
-
-		ret = lt8722_set_en_pin(dev, NO_OS_GPIO_HIGH);
-		if (ret)
-			goto free_desc;
-
-		ret = lt8722_set_enable_req(dev, LT8722_ENABLE_REQ_ENABLED);
-		if (ret)
-			goto free_desc;
-
-		// 3. Configure output voltage control DAC to 0xFF000000
-		ret = lt8722_set_dac(dev, 0xFF000000);
-		if (ret)
-			goto free_desc;
-
-		// 4. Write all SPIS_STATUS registers to 0
-		ret = lt8722_reg_write(dev, LT8722_SPIS_STATUS, 0);
-		if (ret)
-			goto free_desc;
-
-		no_os_mdelay(1);
-
-		// 5. Ramp the output voltage control DAC from 0xFF000000 to 0x00000000
-		start_voltage = lt8722_dac_to_voltage(0xFF000000);
-		end_voltage = lt8722_dac_to_voltage(0x00000000);
-
-		for (i = 0;  i < 5; i++) {
-			voltage = (start_voltage + (end_voltage - start_voltage) * i / 4);
-			dac = lt8722_voltage_to_dac(voltage);
-
-			ret = lt8722_set_dac(dev, dac);
-			if (ret)
-				goto free_desc;
-
-			no_os_mdelay(1);
-		}
-
-		// 6. Enable the PWM switching behavior
-		ret = lt8722_set_swen_pin(dev, NO_OS_GPIO_HIGH);
-		if (ret)
-			goto free_desc;
-
-		ret = lt8722_set_swen_req(dev, LT8722_SWEN_REQ_ENABLED);
-		if (ret)
-			goto free_desc;
-
-		no_os_udelay(160);
-
-		// 7. Set the desired output voltage
 	}
 
 	dev->start_up_sequence = init_param->start_up_sequence;

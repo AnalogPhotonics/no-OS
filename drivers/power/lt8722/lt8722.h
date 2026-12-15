@@ -523,6 +523,9 @@ int lt8722_set_en_pin(struct lt8722_dev *dev, uint8_t value);
 /** Get EN pin */
 int lt8722_get_en_pin(struct lt8722_dev *dev, uint8_t *value);
 
+/** Datasheet start-up sequence (steps 2-6); lt8722_init runs it if start_up_sequence is set. */
+int lt8722_start_up_sequence(struct lt8722_dev *dev);
+
 /** Initialize the LT8722 device descriptor. */
 int lt8722_init(struct lt8722_dev **device,
 		struct lt8722_init_param *init_param);
